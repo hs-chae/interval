@@ -21,12 +21,56 @@
 #include <boost/numeric/interval/detail/division.hpp>
 #include <boost/numeric/interval/arith.hpp>
 #include <boost/numeric/interval/policies.hpp>
+#include <boost/type_traits/is_floating_point.hpp>
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <boost/config/no_tr1/cmath.hpp>
 
 namespace boost {
 namespace numeric {
+
+namespace interval_lib {
+namespace detail {
+
+template<class T, class Policies> inline
+interval<T, Policies> fmod_impl(const interval<T, Policies>& x,
+                               const interval<T, Policies>& y, boost::false_type)
+{
+  typename Policies::rounding rnd;
+  typedef typename unprotect<interval<T, Policies> >::type I;
+  T const &yb = user::is_neg(x.lower()) ? y.lower() : y.upper();
+  T n = rnd.int_down(rnd.div_down(x.lower(), yb));
+  return (const I&)x - n * (const I&)y;
+}
+
+template<class T, class Policies> inline
+interval<T, Policies> fmod_impl(const interval<T, Policies>& x,
+                               const interval<T, Policies>& y, boost::true_type)
+{
+  T const a = x.lower();
+  T const yb = user::is_neg(a) ? y.lower() : y.upper();
+  T const largest = (std::numeric_limits<T>::max)();
+  if (!(y.lower() > 0) || !(yb <= largest) || !(a >= -largest && a <= largest))
+    return fmod_impl(x, y, boost::false_type());
+
+  typename Policies::rounding rnd;
+  typedef typename unprotect<interval<T, Policies> >::type I;
+  T const r = std::fmod(a, yb);
+  I const residue = r < 0 ? I(r) + I(yb) : I(r);
+  I const shift = (const I&)x - I(a);
+  if (y.lower() == y.upper()) return shift + residue;
+
+  // Let n = floor(a/yb), which need not be representable in T. Enclose n
+  // instead of multiplying a rounded quotient by y. The identity
+  // x - n*y = (x-a) + (a-n*yb) + n*(yb-y) uses this same integer throughout.
+  I const n(rnd.int_down(rnd.div_down(a, yb)),
+            rnd.int_down(rnd.div_up(a, yb)));
+  return shift + residue + n * (I(yb) - (const I&)y);
+}
+
+} // namespace detail
+} // namespace interval_lib
 
 template<class T, class Policies> inline
 interval<T, Policies> fmod(const interval<T, Policies>& x,
@@ -34,11 +78,7 @@ interval<T, Policies> fmod(const interval<T, Policies>& x,
 {
   if (interval_lib::detail::test_input(x, y))
     return interval<T, Policies>::empty();
-  typename Policies::rounding rnd;
-  typedef typename interval_lib::unprotect<interval<T, Policies> >::type I;
-  T const &yb = interval_lib::user::is_neg(x.lower()) ? y.lower() : y.upper();
-  T n = rnd.int_down(rnd.div_down(x.lower(), yb));
-  return (const I&)x - n * (const I&)y;
+  return interval_lib::detail::fmod_impl(x, y, boost::is_floating_point<T>());
 }
 
 template<class T, class Policies> inline
@@ -46,10 +86,8 @@ interval<T, Policies> fmod(const interval<T, Policies>& x, const T& y)
 {
   if (interval_lib::detail::test_input(x, y))
     return interval<T, Policies>::empty();
-  typename Policies::rounding rnd;
-  typedef typename interval_lib::unprotect<interval<T, Policies> >::type I;
-  T n = rnd.int_down(rnd.div_down(x.lower(), y));
-  return (const I&)x - n * I(y);
+  return interval_lib::detail::fmod_impl(x, interval<T, Policies>(y),
+                                       boost::is_floating_point<T>());
 }
 
 template<class T, class Policies> inline
@@ -57,11 +95,8 @@ interval<T, Policies> fmod(const T& x, const interval<T, Policies>& y)
 {
   if (interval_lib::detail::test_input(x, y))
     return interval<T, Policies>::empty();
-  typename Policies::rounding rnd;
-  typedef typename interval_lib::unprotect<interval<T, Policies> >::type I;
-  T const &yb = interval_lib::user::is_neg(x) ? y.lower() : y.upper();
-  T n = rnd.int_down(rnd.div_down(x, yb));
-  return x - n * (const I&)y;
+  return interval_lib::detail::fmod_impl(interval<T, Policies>(x), y,
+                                       boost::is_floating_point<T>());
 }
 
 namespace interval_lib {
